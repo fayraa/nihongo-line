@@ -57,6 +57,7 @@ function installStub(R) {
     calls.push(text(input).slice(0, 200));
     await new Promise(r => setTimeout(r, 40));
     if (window.__hold && json && pick(input) === R.explain) await window.__hold; /* lets a test act while a breakdown is on its way */
+    if (window.__holdRead && json && pick(input) === R.reading) await window.__holdRead; /* same, while a reading is being written */
     if (opts && opts.signal && opts.signal.aborted) throw { code: 'cancelled', message: 'Cancelled' };
     const value = json ? pick(input) : null;
     const out = json ? JSON.stringify(value) : 'はい、つながりました。';
@@ -211,6 +212,30 @@ test('reading: a text deleted while its breakdown loads stays deleted', async ()
   await go(page, 'read');
   await page.waitForFunction(() => window.__nl.RD.list !== null);
   assert.equal(await nl(page, () => window.__nl.RD.list.length), 0);
+  assert.deepEqual(errors, []);
+  await context.close();
+});
+
+test('reading: a text still being written when progress is erased does not come back', async () => {
+  const { page, context, errors } = await open();
+  await go(page, 'read');
+  await nl(page, () => { window.__holdRead = new Promise(r => { window.__releaseRead = r; }); });
+  await page.click('[data-action="rd-write"]');
+  await page.waitForSelector('[data-action="rd-stop-gen"]');
+  await page.click('[data-action="settings"]');
+  await page.click('[data-action="reset"]');
+  await page.click('[data-action="reset"]');
+  await toast(page, /Progress erased/);
+  await nl(page, () => { window.__releaseRead(); window.__holdRead = null; });
+  await page.waitForTimeout(300);
+  assert.equal(await nl(page, () => window.__nl.RD.gen), null);
+  assert.equal(await nl(page, () => window.__nl.RD.list.length), 0);
+  assert.equal(await nl(page, () => (JSON.parse(localStorage.getItem('nl_readings') || '[]')).length), 0);
+  assert.deepEqual(await nl(page, () => window.__nl.S.days), []);
+  await go(page, 'read');
+  await page.click('[data-action="rd-write"]'); /* writing works again afterwards */
+  await page.waitForSelector('.reader .rs');
+  assert.equal(await nl(page, () => window.__nl.RD.list.length), 1);
   assert.deepEqual(errors, []);
   await context.close();
 });

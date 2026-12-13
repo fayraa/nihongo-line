@@ -1379,7 +1379,7 @@ async function rdWrite() {
   const topic = (($('#rdTopic') || {}).value || '').trim() || 'something interesting from everyday life in Japan';
   const len = READ_LEN[RD.length]; const style = ($('#rdStyle') || {}).value || 'auto';
   const sample = await getSample(); if (!sample) { toast(aiError({code:'not_granted'})); return; }
-  RD.gen = {ctl:new AbortController(), label:`Writing a ${type[1].toLowerCase()} about ${topic.slice(0, 60)}…`, n:0}; rdShowProgress();
+  const G = RD.gen = {ctl:new AbortController(), label:`Writing a ${type[1].toLowerCase()} about ${topic.slice(0, 60)}…`, n:0}; rdShowProgress();
   const prompt = `Write an original Japanese ${type[1].toLowerCase()} for an English-speaking learner at ${READ_GUIDE[level] || READ_GUIDE.N5}.
 Topic: ${topic}
 Length: about ${len.s} sentences in ${len.p} paragraphs.${type[0] === 'texts' ? ' Write it as a LINE group chat: each paragraph is a short burst of messages, and each sentence starts with the sender\'s name and a colon (e.g. ゆい：). Use casual texting style with (笑) or w where natural.' : ''}${READ_STYLE_GUIDE[style] ? '\nSpeech style: ' + READ_STYLE_GUIDE[style] : ''}
@@ -1389,12 +1389,13 @@ Reply with only this JSON object:
 {"title":"Japanese title","title_en":"English title","paragraphs":[[{"ja":"one sentence","en":"its natural English translation"}]],"vocab":[{"w":"word as used in the text","m":"English meaning"}],"questions":[{"q":"comprehension question in simple Japanese","q_en":"the question in English","options":["","","",""],"answer":0,"why":"short English explanation pointing to the text"}]}
 "paragraphs" is a list of paragraphs, each a list of sentence objects. Give 8-12 vocab items that appear in the text and are worth learning, and 3 multiple-choice questions with 4 options each ("answer" is the 0-based index of the correct option).`;
   try {
-    const r = await sample.json(prompt, {modelTier:'default', cache:false, signal:RD.gen.ctl.signal, onText:({text}) => rdCountSentences(text)});
+    const r = await sample.json(prompt, {modelTier:'default', cache:false, signal:G.ctl.signal, onText:({text}) => { if (RD.gen === G) rdCountSentences(text); }});
+    if (RD.gen !== G) return;
     const rd = normReading(r); if (!rd.paragraphs.length) throw {code:'invalid_json'};
     Object.assign(rd, {id:'r' + Date.now().toString(36), at:Date.now(), level, kind:'story', type:type[0], topic, style, explains:{}});
     if (!rd.title) rd.title = plain(rd.paragraphs[0][0].ja).slice(0, 20);
-    await saveReading(rd); rdDone(rd);
-  } catch (e) { if (e && e.code === 'cancelled') { RD.gen = null; rdShowProgress(); return; } RD.gen = {error:aiError(e)}; rdShowProgress(); }
+    await saveReading(rd); if (RD.gen === G) rdDone(rd);
+  } catch (e) { if (RD.gen !== G) return; if (e && e.code === 'cancelled') { RD.gen = null; rdShowProgress(); return; } RD.gen = {error:aiError(e)}; rdShowProgress(); }
 }
 function chunkText(src, max) {
   const paras = src.split(/\n\s*\n/).map(p => p.trim()).filter(Boolean); const out = []; let cur = '';
@@ -1417,7 +1418,7 @@ async function rdTranslate() {
   const chunks = chunkText(src, 1800); const sourceName = RD.fileName;
   const sample = await getSample(); if (!sample) { toast(aiError({code:'not_granted'})); return; }
   const verb = mode === 'keep' ? 'Preparing' : 'Translating';
-  RD.gen = {ctl:new AbortController(), label:`${verb} part 1 of ${chunks.length}…`, n:0}; rdShowProgress();
+  const G = RD.gen = {ctl:new AbortController(), label:`${verb} part 1 of ${chunks.length}…`, n:0}; rdShowProgress();
   const how = mode === 'keep' ? 'The text is already Japanese. Keep it exactly as written (only fix obvious typos), split it into sentences, and add the furigana and an English translation of each sentence.'
     : mode === 'faithful' ? 'Translate it faithfully and naturally into Japanese, keeping the original structure and meaning.'
     : `Translate it into Japanese adapted for a learner at ${READ_GUIDE[level] || READ_GUIDE.N5}: keep the meaning and story, but use vocabulary and grammar that suit that level and split long sentences.`;
@@ -1426,7 +1427,8 @@ async function rdTranslate() {
   try {
     const paragraphs = []; let count = 0;
     for (let i = 0; i < chunks.length; i++) {
-      RD.gen.label = `${verb} part ${i + 1} of ${chunks.length}…`; RD.gen.n = count; rdShowProgress();
+      if (RD.gen !== G) return;
+      G.label = `${verb} part ${i + 1} of ${chunks.length}…`; G.n = count; rdShowProgress();
       const r = await sample.json(`${how}${styleLine}
 ${FURI_RULE}
 Keep the paragraph breaks. "en" is a natural English rendering of each Japanese sentence.
@@ -1436,11 +1438,12 @@ Reply with only this JSON object:
 Text (part ${i + 1} of ${chunks.length}):
 """
 ${chunks[i]}
-"""`, {modelTier:'default', cache:false, signal:RD.gen.ctl.signal, onText:({text}) => { if (RD.gen) { const n = count + (String(text).match(/"ja"\s*:/g) || []).length; if (n !== RD.gen.n) { RD.gen.n = n; rdShowProgress(); } } }});
+"""`, {modelTier:'default', cache:false, signal:G.ctl.signal, onText:({text}) => { if (RD.gen === G) { const n = count + (String(text).match(/"ja"\s*:/g) || []).length; if (n !== G.n) { G.n = n; rdShowProgress(); } } }});
       const ps = normParas(r && r.paragraphs); paragraphs.push(...ps); count += ps.reduce((a, p) => a + p.length, 0);
     }
+    if (RD.gen !== G) return;
     if (!paragraphs.length) throw {code:'invalid_json'};
-    RD.gen.label = 'Adding a title, a word list and questions…'; RD.gen.n = 0; rdShowProgress();
+    G.label = 'Adding a title, a word list and questions…'; G.n = 0; rdShowProgress();
     let meta = {};
     try {
       const jp = paragraphs.map(p => p.map(s => plain(s.ja)).join('')).join('\n').slice(0, 6000);
@@ -1451,14 +1454,15 @@ ${jp}
 ${FURI_RULE}
 Reply with only this JSON object:
 {"title":"short Japanese title","title_en":"English title","vocab":[{"w":"word as used in the text","m":"English meaning"}],"questions":[{"q":"comprehension question in simple Japanese","q_en":"the question in English","options":["","","",""],"answer":0,"why":"short English explanation pointing to the text"}]}
-Give 8-12 vocab items worth learning and 3 multiple-choice questions with 4 options each ("answer" is the 0-based index).`, {modelTier:'default', cache:false, signal:RD.gen.ctl.signal});
+Give 8-12 vocab items worth learning and 3 multiple-choice questions with 4 options each ("answer" is the 0-based index).`, {modelTier:'default', cache:false, signal:G.ctl.signal});
     } catch (e) { if (e && e.code === 'cancelled') throw e; meta = {}; }
+    if (RD.gen !== G) return;
     const rd = normReading(Object.assign({}, meta, {paragraphs}));
     rd.paragraphs = paragraphs;
     if (!rd.title) rd.title = plain(paragraphs[0][0].ja).slice(0, 20);
     Object.assign(rd, {id:'r' + Date.now().toString(36), at:Date.now(), level, kind:'translation', mode, source:src, sourceName, cut, explains:{}});
-    await saveReading(rd); RD.fileName = ''; rdDone(rd);
-  } catch (e) { if (e && e.code === 'cancelled') { RD.gen = null; rdShowProgress(); return; } RD.gen = {error:aiError(e)}; rdShowProgress(); }
+    await saveReading(rd); if (RD.gen === G) { RD.fileName = ''; rdDone(rd); }
+  } catch (e) { if (RD.gen !== G) return; if (e && e.code === 'cancelled') { RD.gen = null; rdShowProgress(); return; } RD.gen = {error:aiError(e)}; rdShowProgress(); }
 }
 function loadScript(src) { return new Promise((res, rej) => { const s = document.createElement('script'); s.src = src; s.onload = res; s.onerror = () => rej(new Error('could not load the Word reader')); document.head.appendChild(s); }); }
 async function rdReadFile(file) {
@@ -1552,6 +1556,8 @@ function rdPlay() {
   };
   next();
 }
+/* stops a text that is still being written or translated, so it can't land in a library that was just erased or replaced */
+function rdCancelGen() { const g = RD.gen; RD.gen = null; if (g && g.ctl) g.ctl.abort(); }
 function rdStop() { if (!RD.playing) return; RD.playing = null; try { speechSynthesis.cancel(); } catch (e) {} rdSpeaking(null); rdPlayBtn(); }
 function rdSpeaking(k) {
   document.querySelectorAll('.rs.speaking').forEach(el => el.classList.remove('speaking'));
@@ -1652,7 +1658,7 @@ function applyBackup() {
   buildIndex(); TTS.pick(); saveState(10); saveCustom(); saveDraft();
   (Array.isArray(d.talks) ? d.talks.slice(0, 20).reverse() : []).forEach(t => { if (t && t.id && Array.isArray(t.msgs)) Store.putTalk(clone(t)); });
   (Array.isArray(d.readings) ? d.readings.slice(0, 30) : []).forEach(r => { if (r && r.id && Array.isArray(r.paragraphs)) Store.putReading(clone(r)); });
-  rdStop(); RD.cur = null; RD.sel = null; RD.list = null; RD.epoch++;
+  rdStop(); rdCancelGen(); RD.cur = null; RD.sel = null; RD.list = null; RD.epoch++;
   PENDING_IMPORT = null; closeSheet(); render(); toast('Backup loaded.');
 }
 function applySetting(k, v) {
@@ -1783,7 +1789,7 @@ const ACT = {
     if (!a.dataset.armed) { a.dataset.armed = '1'; a.textContent = 'Tap again to erase everything'; setTimeout(() => { if (a.isConnected) { delete a.dataset.armed; a.textContent = 'Erase all progress'; } }, 5000); return; }
     if (TALK && TALK.ctl) TALK.ctl.abort();
     S = defaultState(); CUSTOM = {cards:[]}; TALK = null; RV = null; DR = null; UI.inChat = false; UI.gramLv = null; buildIndex();
-    rdStop(); RD.cur = null; RD.sel = null; RD.list = []; RD.epoch++;
+    rdStop(); rdCancelGen(); RD.cur = null; RD.sel = null; RD.list = []; RD.epoch++;
     saveState(10); saveCustom(); saveDraft(); Store.local('lessons', null); Store.clearTalks(); Store.clearReadings(); closeSheet(); render(); toast('Progress erased.');
   }
 };
