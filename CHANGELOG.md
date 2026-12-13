@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.4.3
+
+**Fixes**
+- Reading: if you deleted a text while its word-by-word breakdown was still loading, the text could come back in your library once the breakdown arrived. A deleted text now stays deleted, and the same goes for texts removed by **Erase all progress** or by loading a backup.
+- Reading: if you erased all progress or loaded a backup while a text was still being written or translated, that text was added to your library when it finished, and the day counted toward your streak. Erasing or loading a backup now stops the text in progress.
+
+**Security**
+- Desktop app: updated to Electron 44.12.2, with the latest fixes from Chromium and the other browser components it is built on.
+
 ## 1.4.2
 
 **Security**
